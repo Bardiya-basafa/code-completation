@@ -129,7 +129,10 @@ def test_main_config_is_in_target_range():
 def test_loss_at_init_is_near_uniform():
     model = make()
     idx = torch.randint(0, 101, (4, 32))
-    loss = model(idx, idx)["loss"].item()
+    # Independent targets: with tied weights an untrained model already favours its own input token,
+    # so using idx as the target would give a loss well below log(vocab_size).
+    targets = torch.randint(0, 101, (4, 32))
+    loss = model(idx, targets)["loss"].item()
     assert abs(loss - math.log(101)) < 0.3
 
 
