@@ -1,0 +1,20 @@
+# CPU smoke test: a few steps of a tiny model on whatever data is in data_dir.
+inherit: base.yaml
+model:
+  n_layer: 2
+  n_head: 2
+  d_model: 64
+  max_seq_len: 128
+train:
+  run_name: tiny_debug
+  device: cpu
+  precision: fp32
+  micro_batch_size: 4
+  grad_accum_steps: 2
+  seq_len: 128
+  max_steps: 40
+  warmup_steps: 5
+  log_interval: 5
+  eval_interval: 20
+  eval_batches: 4
+  ckpt_interval: 10

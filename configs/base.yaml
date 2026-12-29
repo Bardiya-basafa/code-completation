@@ -1,0 +1,44 @@
+# Shared defaults. Every other config inherits from this file.
+model:
+  vocab_size: 16384
+  max_seq_len: 512
+  pos_emb: rope
+  mlp: swiglu
+  rope_theta: 10000.0
+  dropout: 0.0
+  tie_weights: true
+
+data:
+  dataset: codeparrot/codeparrot-clean
+  data_dir: data
+  target_bytes: 1500000000        # ~1.5GB of deduplicated Python source
+  val_repo_fraction: 0.01         # 1% of repositories held out (split by repo)
+  near_dedup: true
+  minhash_perms: 128
+  minhash_bands: 16               # 16 bands x 8 rows -> Jaccard threshold ~0.7
+  minhash_ngram: 5
+  tokenizer_vocab: 16384
+  tokenizer_train_bytes: 300000000
+
+train:
+  out_dir: runs
+  data_dir: data
+  seed: 1337
+  precision: fp16                 # T4: fp16 autocast + GradScaler (no bf16)
+  compile: false
+  micro_batch_size: 16
+  grad_accum_steps: 4             # 16 * 4 * 512 = 32,768 tokens / optimizer step
+  seq_len: 512
+  lr: 1.0e-3
+  min_lr_ratio: 0.1
+  warmup_steps: 300
+  weight_decay: 0.1
+  beta1: 0.9
+  beta2: 0.95
+  grad_clip: 1.0
+  log_interval: 20
+  eval_interval: 500
+  eval_batches: 50
+  ckpt_interval: 500
+  hub_ckpt_repo: ""               # set to "auto" on Kaggle to mirror checkpoints to a private HF repo
+  hub_ckpt_interval: 2000

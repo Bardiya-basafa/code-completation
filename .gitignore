@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+data/
+runs/
+export/
+*.pt
+*.bin
+*.onnx
+*.safetensors
+.env

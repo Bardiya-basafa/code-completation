@@ -1,0 +1,15 @@
+# Main run: ~34M params (8 layers x 512 wide), ~1B tokens (~2 epochs of the slice).
+# Resumes automatically after disconnects: re-run the same command.
+inherit: base.yaml
+model:
+  n_layer: 8
+  n_head: 8
+  d_model: 512
+train:
+  run_name: main_34m
+  token_budget: 1000000000
+  lr: 8.0e-4
+  warmup_steps: 1000
+  eval_interval: 1000
+  ckpt_interval: 500
+  max_runtime_hours: 11.5         # checkpoint + exit cleanly before Kaggle's 12h limit

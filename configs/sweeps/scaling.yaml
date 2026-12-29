@@ -1,0 +1,6 @@
+# python -m src.experiments run configs/sweeps/scaling.yaml
+runs:
+  - ../scaling/scale_s.yaml
+  - ../scaling/scale_m.yaml
+  - ../scaling/scale_l.yaml
+overrides: []

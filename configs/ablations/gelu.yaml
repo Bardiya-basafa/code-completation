@@ -1,0 +1,6 @@
+# Ablation: GELU MLP (hidden 4d) instead of SwiGLU (hidden 8/3 d); parameter-matched (scale_m otherwise).
+inherit: ../scaling/scale_m.yaml
+model:
+  mlp: gelu
+train:
+  run_name: abl_gelu

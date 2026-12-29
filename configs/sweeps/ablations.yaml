@@ -1,0 +1,7 @@
+# python -m src.experiments run configs/sweeps/ablations.yaml
+# The RoPE+SwiGLU baseline is scale_m from the scaling sweep (skipped here if already finished).
+runs:
+  - ../scaling/scale_m.yaml
+  - ../ablations/learned_pos.yaml
+  - ../ablations/gelu.yaml
+overrides: []

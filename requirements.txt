@@ -1,0 +1,24 @@
+# Core (training / eval). On Colab/Kaggle torch is preinstalled; keep that build.
+torch>=2.3
+numpy>=1.26
+tokenizers>=0.19
+datasets>=2.19
+huggingface_hub>=0.23
+safetensors>=0.4
+pyyaml>=6.0
+tqdm>=4.66
+matplotlib>=3.8
+
+# Export + CPU inference
+onnx>=1.16
+onnxruntime>=1.17
+
+# Service + demo
+fastapi>=0.110
+uvicorn>=0.29
+pydantic>=2.6
+gradio>=4.44
+
+# Tests
+pytest>=8.0
+httpx>=0.27

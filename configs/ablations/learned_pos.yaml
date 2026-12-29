@@ -1,0 +1,6 @@
+# Ablation: learned absolute position embeddings instead of RoPE (scale_m otherwise).
+inherit: ../scaling/scale_m.yaml
+model:
+  pos_emb: learned
+train:
+  run_name: abl_learned_pos

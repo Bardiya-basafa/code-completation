@@ -1,0 +1,9 @@
+# Scaling sweep, large: ~34M params (same shape as the main run).
+inherit: ../base.yaml
+model:
+  n_layer: 8
+  n_head: 8
+  d_model: 512
+train:
+  run_name: scale_l
+  token_budget: 200000000

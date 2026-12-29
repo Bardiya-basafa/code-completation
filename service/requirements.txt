@@ -1,0 +1,9 @@
+# Minimal CPU serving stack (ONNX Runtime backend; no torch required).
+numpy>=1.26
+tokenizers>=0.19
+onnxruntime>=1.17
+fastapi>=0.110
+uvicorn>=0.29
+pydantic>=2.6
+huggingface_hub>=0.23
+gradio>=4.44

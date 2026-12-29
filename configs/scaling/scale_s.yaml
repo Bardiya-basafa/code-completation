@@ -1,0 +1,9 @@
+# Scaling sweep, small: ~9M params. Fixed budget of 200M tokens for all three sizes.
+inherit: ../base.yaml
+model:
+  n_layer: 6
+  n_head: 4
+  d_model: 256
+train:
+  run_name: scale_s
+  token_budget: 200000000

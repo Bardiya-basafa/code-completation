@@ -1,0 +1,9 @@
+# Scaling sweep, medium: ~17M params. Also the baseline (RoPE + SwiGLU) for the ablations.
+inherit: ../base.yaml
+model:
+  n_layer: 6
+  n_head: 6
+  d_model: 384
+train:
+  run_name: scale_m
+  token_budget: 200000000
