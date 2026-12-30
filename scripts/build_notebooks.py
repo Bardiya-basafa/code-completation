@@ -3,7 +3,8 @@
     python scripts/build_notebooks.py
 
 notebooks/tinycode_colab.ipynb   Google Colab: settings via Colab forms, storage on Google Drive.
-notebooks/tinycode_kaggle.ipynb  Kaggle: settings via an ipywidgets form, storage on the HF Hub.
+notebooks/tinycode_kaggle.ipynb  Kaggle: settings as plain variables (no interaction, runs with Save & Run All),
+                                 storage on the HF Hub.
 
 Each notebook runs the whole project with one "Run all". The stage logic lives in src/pipeline.py;
 the cells here only collect settings, connect accounts, fetch the code and call the stages.
@@ -77,9 +78,15 @@ def hf_identity(token):
     except Exception as e:
         return None, f"{type(e).__name__}"
 
-# The session started when this virtual machine booted: re-running cells does not reset the clock.
-with open("/proc/uptime") as _f:
-    SESSION_START = min(globals().get("SESSION_START", time.time()), time.time() - float(_f.read().split()[0]))
+# The session started when this machine booted: re-running cells does not reset the clock.
+# Inside a container /proc/uptime can be the host's uptime (days); then use the time this cell first ran.
+try:
+    with open("/proc/uptime") as _f:
+        _up = float(_f.read().split()[0])
+except OSError:
+    _up = 0.0
+_boot = time.time() - _up if _up < 13 * 3600 else time.time()
+SESSION_START = min(globals().get("SESSION_START", time.time()), _boot)
 '''
 
 
@@ -105,7 +112,7 @@ elif CODE["code_from"] == "dataset":
     hits = sorted(glob.glob("/kaggle/input/*/src/pipeline.py") + glob.glob("/kaggle/input/*/*/src/pipeline.py"))
     if not hits:
         stop("No project dataset attached",
-             "Choose <b>GitHub</b> in the settings form, or attach the project folder: right panel ▸ "
+             "Set <code>CODE_FROM = 'github'</code> in the settings cell, or attach the project folder: right panel ▸ "
              "<b>Add Input</b> ▸ your dataset that contains <code>src/</code>, <code>configs/</code>, ...")
     src = os.path.dirname(os.path.dirname(hits[0]))
     shutil.rmtree(REPO, ignore_errors=True)
@@ -393,259 +400,201 @@ def colab_cells():
 
 
 # --------------------------------------------------------------------------------- Kaggle
-KAGGLE_INTRO = """
-# tinycode: the whole project in one notebook (Kaggle)
+# The Kaggle notebook is fully non-interactive: no form, no getpass, no button. Every value is a plain
+# Python variable in the first code cell, so "Save Version ▸ Save & Run All (Commit)" runs it in the
+# background with the laptop closed.
+KAGGLE_INTRO = f"""
+# tinycode: the whole project in one notebook (Kaggle, runs in the background)
 
 This notebook runs everything: tests → data → tokenizer → training → evaluation → ONNX export → benchmark →
-publish → service check → scaling sweep → ablations → report → demo.
+publish → service check → scaling sweep → ablations → report.
+
+It never asks you anything while it runs. All settings are plain values in the **⚙️ Settings** cell below,
+so you can start it with **Save & Run All** and close your laptop.
 
 Kaggle deletes the disk when a session ends, so progress (dataset, checkpoints, results) is saved to **private
-repos in your Hugging Face account**. That is why `HF_TOKEN` is required here.
+repos in your Hugging Face account**. That is why a Hugging Face *write* token is required.
 
 ### What you do once (about 5 minutes)
 
 | step | where | what |
 |---|---|---|
 | 1 | right panel ▸ **Session options** | **Accelerator: GPU T4 x2** (one GPU is used). **Internet: On** (needs a phone-verified Kaggle account). |
-| 2 | menu **Add-ons ▸ Secrets** | add **`HF_TOKEN`** (a *write* token from https://huggingface.co/settings/tokens), and **`GITHUB_TOKEN`** if the repo is private. Tick **Attached** for this notebook. |
-| 3 | **Run all** | a settings form appears below **⚙️ Settings**. Check it and click **▶ Start**. (If you do not touch it, it starts by itself after 3 minutes with the shown values.) |
+| 2 | menu **Add-ons ▸ Secrets** | add a secret with the label **`HF_TOKEN`** and a *write* token from https://huggingface.co/settings/tokens as its value. Tick **Attached** for *this* notebook. |
+| 2b | *(only if step 2 does not work)* | paste the token into `HF_TOKEN_STATIC` in the **⚙️ Settings** cell. Keep the notebook **private** if you do this. |
+| 3 | the **⚙️ Settings** cell | check the values (the defaults run the full project) |
+| 4 | top right **Save Version** | choose **Save & Run All (Commit)** ▸ **Save**. You can now close the laptop. |
 
-### Long runs: Save & Run All
+### Long runs: start Save & Run All again
 
-The full project needs several 12-hour sessions (the main run alone is estimated at 10-14 h). You do not need to
-watch them: after you clicked **▶ Start** once, your settings are stored in your Hugging Face checkpoint repo.
-Then use **Save Version ▸ Save & Run All (Commit)**. That background run reads the stored settings, works for up
-to ~12 h, saves everything to the Hub and stops cleanly. **Start another Save & Run All until the summary at the
-bottom says everything is done.** Finished stages are skipped and training resumes from its checkpoint.
+The full project needs several ~12-hour sessions (the main run alone is estimated at 10-14 h). Each background
+run works for up to `SESSION_HOURS`, saves everything to the Hub and stops cleanly. **When it has finished, start
+another Save & Run All** until the summary at the bottom says everything is done. Finished stages are skipped,
+and training resumes from its checkpoint.
 
-The final results and the ONNX model are also copied to the notebook's **Output** tab (`/kaggle/working/tinycode_outputs`).
+To watch a background run: the notebook's page ▸ **Versions** (or *Your Work*) ▸ the running version ▸ **Log**.
+The final results and the ONNX model are copied to the version's **Output** tab (`/kaggle/working/tinycode_outputs`).
 
-> First time? Pick **Smoke test** in the form. It runs every stage on tiny data in about 20-30 minutes, so you know
+If a stage fails in a background run, the failure is recorded and the stages that do not depend on it still run.
+The summary at the bottom lists what failed.
+
+> First time? Set `RUN_MODE = "smoke"`. It runs every stage on tiny data in about 20-30 minutes, so you know
 > everything works before you spend GPU hours. It uses separate `-smoke` repos.
 """
 
-KAGGLE_CONNECT = UI_HELPERS + r'''
-# 🔌 Connect: GPU, internet and secrets
-IN_BATCH = os.environ.get("KAGGLE_KERNEL_RUN_TYPE", "Interactive") == "Batch"   # "Save & Run All" commit
+KAGGLE_SETTINGS = rf'''
+# ⚙️ Settings: edit the values here, then Save Version ▸ Save & Run All (Commit). Nothing is asked while it runs.
+
+RUN_MODE = "full"            # "full" = the whole project, "smoke" = every stage on tiny data (~20-30 min)
+SESSION_HOURS = 11.25        # training saves a checkpoint and stops before this; Kaggle ends sessions at 12 h
+
+# Stages (data and main training always run). Set to False what you do not want.
+RUN_TESTS = True
+EVALUATE = True
+EXPORT_ONNX_AND_BENCHMARK = True
+PUBLISH_MODEL_TO_HF = True
+SERVICE_CHECK = True
+SCALING_SWEEP = True
+ABLATIONS = True
+
+# Hugging Face repos, created in your account (the data and checkpoint repos are always private)
+MODEL_REPO = "tiny-code-completion"
+MAKE_MODEL_PUBLIC = False
+DATA_REPO = "tinycode-data"
+CHECKPOINT_REPO = "tinycode-checkpoints"
+
+# Hugging Face write token. Normally leave this empty: it is read from the Kaggle secret HF_TOKEN
+# (Add-ons ▸ Secrets, "Attached" ticked). Only if that does not work, paste the token here
+# ("hf_..."). Then keep this notebook PRIVATE and never put it on GitHub.
+HF_TOKEN_STATIC = ""
+
+# Code
+CODE_FROM = "github"         # "github", or "dataset" = a Kaggle dataset with the project folder attached as input
+REPO_URL = "{REPO_URL}"
+BRANCH = "main"
+''' + UI_HELPERS + r'''
+IN_BATCH = os.environ.get("KAGGLE_KERNEL_RUN_TYPE", "Interactive") == "Batch"   # Save & Run All (commit)
+RUN_MODE = RUN_MODE.strip().lower()
+if RUN_MODE not in ("full", "smoke"):
+    stop("RUN_MODE must be \"full\" or \"smoke\"", f"It is <code>{_html.escape(RUN_MODE)}</code>. Fix it in the ⚙️ Settings cell.")
+if CODE_FROM not in ("github", "dataset"):
+    stop("CODE_FROM must be \"github\" or \"dataset\"", f"It is <code>{_html.escape(CODE_FROM)}</code>. Fix it in the ⚙️ Settings cell.")
+
+stages = ["data", "train_main"]
+stages += ["tests"] if RUN_TESTS else []
+stages += ["eval"] if EVALUATE else []
+stages += ["export", "bench"] if EXPORT_ONNX_AND_BENCHMARK else []
+stages += ["push_model"] if PUBLISH_MODEL_TO_HF else []
+stages += ["service_check"] if SERVICE_CHECK else []
+stages += ["scaling"] if SCALING_SWEEP else []
+stages += ["ablations"] if ABLATIONS else []
+stages += ["report"] if (SCALING_SWEEP or ABLATIONS) else []
+# no Gradio demo: nobody is there to use it in a background run
+
+SETTINGS = dict(
+    platform="kaggle", mode=RUN_MODE, storage="hub",
+    persist_dir="/tmp/tinycode", work_dir="/tmp/tinycode_work",
+    session_hours=min(float(SESSION_HOURS), 11.75), stages=stages,
+    data_repo=DATA_REPO.strip(), state_repo=CHECKPOINT_REPO.strip(), model_repo=MODEL_REPO.strip(),
+    model_public=bool(MAKE_MODEL_PUBLIC),
+    cpu_threads=min(os.cpu_count() or 2, 4),
+    interactive=False,       # never wait for input
+    stop_on_error=False,     # a failed stage is recorded; independent stages and the summary still run
+    session_start=SESSION_START,
+)
+CODE = dict(code_from=CODE_FROM, repo_url=REPO_URL.strip(), branch=BRANCH.strip() or "main")
+box("ok", "Settings", f"mode <b>{RUN_MODE}</b> · session budget <b>{SETTINGS['session_hours']} h</b> · "
+    f"run type <b>{'background (Save & Run All)' if IN_BATCH else 'interactive'}</b> · stages: {', '.join(stages)}")
+'''
+
+KAGGLE_CONNECT = r'''
+# 🔌 Connect: GPU, internet and the Hugging Face token (no questions asked)
 rows = []
 
 gpu = gpu_name()
-rows.append(("ok", "GPU", _html.escape(gpu)) if gpu else
-            ("warn", "GPU", "none: right panel ▸ Session options ▸ Accelerator ▸ <b>GPU T4 x2</b> (the smoke test also runs on CPU)"))
+if gpu:
+    rows.append(("ok", "GPU", _html.escape(gpu)))
+elif SETTINGS["mode"] == "smoke":
+    rows.append(("warn", "GPU", "none: the smoke test still works on CPU, just slower"))
+else:
+    checklist(rows + [("err", "GPU", "none")])
+    stop("No GPU in this session",
+         "Right panel ▸ <b>Session options</b> ▸ <b>Accelerator: GPU T4 x2</b>, then Save & Run All again. "
+         "(Stopped now so no session time is wasted training on the CPU.)")
 
 if not internet_ok():
     checklist(rows + [("err", "Internet", "off")])
     stop("No internet in this session",
-         "Right panel ▸ <b>Session options</b> ▸ <b>Internet: On</b>, then <b>Run all</b> again. "
+         "Right panel ▸ <b>Session options</b> ▸ <b>Internet: On</b>, then Save & Run All again. "
          "Kaggle allows internet only for phone-verified accounts: <i>Settings ▸ Phone verification</i>.")
 rows.append(("ok", "Internet", "on"))
 
-SECRETS = {}
-def _kaggle_secret(name):
+# --- Hugging Face token: Kaggle secret (several common labels), then environment, then HF_TOKEN_STATIC ---------
+SECRET_LABELS = ["HF_TOKEN", "hf_token", "HUGGINGFACE_TOKEN", "HUGGING_FACE_HUB_TOKEN", "HF_API_TOKEN", "hf"]
+
+def _kaggle_secret(label):
+    """(value, None) or (None, reason). The reason is shown, so a failure is never silent."""
     try:
         from kaggle_secrets import UserSecretsClient
-        return UserSecretsClient().get_secret(name)
-    except Exception:
-        return None
+    except ImportError:
+        return None, "kaggle_secrets is not available (not running on Kaggle?)"
+    try:
+        value = UserSecretsClient().get_secret(label)
+        return (value.strip(), None) if value and value.strip() else (None, "empty value")
+    except Exception as e:
+        return None, f"{type(e).__name__}: {str(e)[:200]}"
 
-for name, why in [("HF_TOKEN", "saves all progress between sessions and publishes the model"),
-                  ("GITHUB_TOKEN", "only for a private GitHub repo")]:
-    value = _kaggle_secret(name)
-    if not value and name == "HF_TOKEN" and not IN_BATCH:
-        from getpass import getpass
-        box("warn", "Secret HF_TOKEN is not attached",
-            f"It {why}. Best: menu <b>Add-ons ▸ Secrets</b>, add <b>HF_TOKEN</b>, tick <b>Attached</b>. "
-            "Or paste it in the box below now (it is not saved in the notebook). Press Enter to skip (smoke test only).")
-        value = getpass("Paste HF_TOKEN (or press Enter to skip): ").strip() or None
+HF_TOKEN_VALUE, token_source, tried = None, None, []
+for label in SECRET_LABELS:
+    value, why = _kaggle_secret(label)
     if value:
-        SECRETS[name] = value
-        if name != "GITHUB_TOKEN":
-            os.environ[name] = value
+        HF_TOKEN_VALUE, token_source = value, f"Kaggle secret <code>{label}</code>"
+        break
+    tried.append(f"<code>{label}</code>: {_html.escape(why)}")
+    if why and why.startswith("kaggle_secrets"):
+        break
+if not HF_TOKEN_VALUE:
+    for var in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN"):
+        if os.environ.get(var, "").strip():
+            HF_TOKEN_VALUE, token_source = os.environ[var].strip(), f"environment variable <code>{var}</code>"
+            break
+if not HF_TOKEN_VALUE and HF_TOKEN_STATIC.strip():
+    HF_TOKEN_VALUE, token_source = HF_TOKEN_STATIC.strip(), "<code>HF_TOKEN_STATIC</code> in the settings cell"
+
+SECRETS = {}
+if HF_TOKEN_VALUE:
+    SECRETS["HF_TOKEN"] = HF_TOKEN_VALUE
+    os.environ["HF_TOKEN"] = HF_TOKEN_VALUE            # read by huggingface_hub here and in every subprocess
+    os.environ["HUGGING_FACE_HUB_TOKEN"] = HF_TOKEN_VALUE
+github_token, _ = _kaggle_secret("GITHUB_TOKEN")      # optional: only for a private GitHub repo
+if github_token:
+    SECRETS["GITHUB_TOKEN"] = github_token
 
 HF_USER = None
-if SECRETS.get("HF_TOKEN"):
-    HF_USER, role = hf_identity(SECRETS["HF_TOKEN"])
+if HF_TOKEN_VALUE:
+    HF_USER, role = hf_identity(HF_TOKEN_VALUE)
     if HF_USER is None:
-        rows.append(("err", "HF_TOKEN", f"rejected by Hugging Face ({_html.escape(role)}): make a new write token"))
+        rows.append(("err", "HF_TOKEN", f"from {token_source}, but rejected by Hugging Face ({_html.escape(role)})"))
     elif role == "read":
-        rows.append(("err", "HF_TOKEN", f"user <b>{_html.escape(HF_USER)}</b>, but it is a <b>read</b> token: saving will fail. Make a write token."))
+        rows.append(("err", "HF_TOKEN", f"from {token_source}: user <b>{_html.escape(HF_USER)}</b>, but it is a "
+                     "<b>read</b> token, so saving will fail"))
     else:
-        rows.append(("ok", "HF_TOKEN", f"user <b>{_html.escape(HF_USER)}</b> ({_html.escape(role)})"))
+        rows.append(("ok", "HF_TOKEN", f"from {token_source}: user <b>{_html.escape(HF_USER)}</b> ({_html.escape(role)})"))
 else:
-    rows.append(("warn", "HF_TOKEN", "not set: only the smoke test can run, and nothing is saved"))
-rows.append(("ok" if SECRETS.get("GITHUB_TOKEN") else "info", "GITHUB_TOKEN", "set" if SECRETS.get("GITHUB_TOKEN") else "not set (fine for a public repo)"))
-rows.append(("info", "Run type", "background (Save & Run All): uses the stored settings" if IN_BATCH else "interactive"))
+    rows.append(("err" if SETTINGS["mode"] == "full" else "warn", "HF_TOKEN",
+                 "not found. Tried the Kaggle secrets:<br>" + "<br>".join(tried)))
+rows.append(("ok" if SECRETS.get("GITHUB_TOKEN") else "info", "GITHUB_TOKEN",
+             "set" if SECRETS.get("GITHUB_TOKEN") else "not set (fine for a public repo)"))
 checklist(rows)
-'''
 
-KAGGLE_SETTINGS = rf'''
-# ⚙️ Settings form. Change the values, then click ▶ Start.
-import glob
-import ipywidgets as W
-
-SETTINGS_FILE = "/kaggle/working/tinycode_settings.json"
-SETTINGS_REPO = "tinycode-checkpoints"   # where the form stores its values for background runs
-AUTO_START_SECONDS = 180
-
-DEFAULTS = dict(
-    mode="full", session_hours=11.25,
-    stages=["tests", "data", "train_main", "eval", "export", "bench", "push_model", "service_check",
-            "scaling", "ablations", "report", "demo"],
-    data_repo="tinycode-data", state_repo="tinycode-checkpoints", model_repo="tiny-code-completion", model_public=False,
-    code_from="dataset" if glob.glob("/kaggle/input/*/src/pipeline.py") else "github",
-    repo_url="{REPO_URL}", branch="main",
-)
-
-def _load_saved():
-    """Values stored by an earlier ▶ Start: this session's file first, then the HF checkpoint repo."""
-    if os.path.exists(SETTINGS_FILE):
-        return json.load(open(SETTINGS_FILE)), "this session"
-    if HF_USER:
-        try:
-            from huggingface_hub import hf_hub_download
-            p = hf_hub_download(f"{{HF_USER}}/{{SETTINGS_REPO}}", "settings.json", repo_type="model")
-            return json.load(open(p)), f"your Hugging Face repo {{HF_USER}}/{{SETTINGS_REPO}}"
-        except Exception:
-            pass
-    return {{}}, None
-
-def _save(values):
-    json.dump(values, open(SETTINGS_FILE, "w"), indent=2)
-    if HF_USER:
-        try:
-            from huggingface_hub import HfApi
-            api = HfApi()
-            api.create_repo(f"{{HF_USER}}/{{SETTINGS_REPO}}", private=True, exist_ok=True)
-            api.upload_file(path_or_fileobj=json.dumps(values, indent=2).encode(), path_in_repo="settings.json",
-                            repo_id=f"{{HF_USER}}/{{SETTINGS_REPO}}", commit_message="notebook settings")
-            return True
-        except Exception as e:
-            box("warn", "Could not store the settings on the Hub", _html.escape(f"{{type(e).__name__}}: {{e}}")
-                + "<br>Background runs will use the default values.")
-    return False
-
-saved, saved_from = _load_saved()
-V = {{**DEFAULTS, **saved}}
-
-STAGE_LABELS = [
-    ("tests", "Unit tests (CPU, ~3 min)"), ("data", "Data + tokenizer (required)"), ("train_main", "Main training run (required)"),
-    ("eval", "Evaluation"), ("export", "ONNX export"), ("bench", "Latency benchmark"), ("push_model", "Publish model to HF"),
-    ("service_check", "FastAPI service check"), ("scaling", "Scaling sweep (3 sizes)"), ("ablations", "Ablations"),
-    ("report", "Experiment report"), ("demo", "Gradio demo at the end"),
-]
-REQUIRED = {{"data", "train_main"}}
-
-def run_settings_form():
-    lay, sty = W.Layout(width="560px"), {{"description_width": "190px"}}
-    mode = W.ToggleButtons(options=[("Full project", "full"), ("Smoke test (~20-30 min)", "smoke")], value=V["mode"],
-                           description="Run", style=sty)
-    stage_boxes = {{k: W.Checkbox(value=(k in V["stages"]) or k in REQUIRED, description=label, disabled=k in REQUIRED,
-                                 indent=False, layout=W.Layout(width="270px")) for k, label in STAGE_LABELS}}
-    hours = W.FloatSlider(value=V["session_hours"], min=1, max=11.75, step=0.25, description="Session budget (h)",
-                          style=sty, layout=lay, readout_format=".2f")
-    model_repo = W.Text(value=V["model_repo"], description="Model repo", style=sty, layout=lay)
-    public = W.Checkbox(value=V["model_public"], description="Make the published model public", indent=False)
-    data_repo = W.Text(value=V["data_repo"], description="Dataset repo (private)", style=sty, layout=lay)
-    state_repo = W.Text(value=V["state_repo"], description="Checkpoint repo (private)", style=sty, layout=lay)
-    code_from = W.ToggleButtons(options=[("GitHub", "github"), ("Attached Kaggle dataset", "dataset")],
-                                value=V["code_from"], description="Get the code from", style=sty)
-    repo_url = W.Text(value=V["repo_url"], description="GitHub URL", style=sty, layout=lay)
-    branch = W.Text(value=V["branch"], description="Branch", style=sty, layout=lay)
-    start = W.Button(description="▶ Start", button_style="success", layout=W.Layout(width="200px", height="44px"))
-    countdown = W.HTML()
-    bar = W.IntProgress(min=0, max=AUTO_START_SECONDS, value=0, layout=W.Layout(width="560px"))
-
-    h = lambda t: W.HTML(f"<h4 style='margin:14px 0 4px 0'>{{t}}</h4>")
-    small = lambda t: W.HTML(f"<small style='color:#666'>{{t}}</small>")
-    form = W.VBox([
-        h("1 · What to run"), mode,
-        W.GridBox(list(stage_boxes.values()), layout=W.Layout(grid_template_columns="repeat(2, 280px)")),
-        h("2 · Time"), hours, small("Training saves a checkpoint and stops before this. Kaggle sessions end at 12 h."),
-        h("3 · Hugging Face repos (in your account)"), model_repo, public, data_repo, state_repo,
-        small("Progress is saved in the dataset and checkpoint repos; the form values are stored in "
-              f"<code>{{SETTINGS_REPO}}</code> for background runs."),
-        h("4 · Code"), code_from, repo_url, branch,
-        W.HTML("<br>"), start, countdown, bar,
-    ], layout=W.Layout(border="1px solid #ccc", padding="10px 16px", width="640px"))
-
-    state = {{"clicked": False, "touched": False}}
-    start.on_click(lambda _: state.update(clicked=True))
-    def _touch(_):
-        state["touched"] = True
-    for w in [mode, hours, model_repo, public, data_repo, state_repo, code_from, repo_url, branch, *stage_boxes.values()]:
-        w.observe(_touch, names="value")
-    display(form)
-    if saved_from:
-        box("info", f"Values loaded from {{saved_from}}")
-
-    try:
-        from jupyter_ui_poll import ui_events
-    except ImportError:
-        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "jupyter-ui-poll"], capture_output=True)
-        try:
-            from jupyter_ui_poll import ui_events
-        except ImportError:
-            ui_events = None
-    t0 = time.time()
-    def _tick():
-        left = AUTO_START_SECONDS - (time.time() - t0)
-        if state["touched"]:
-            countdown.value = "<b>Waiting for you.</b> Click <b>▶ Start</b> when the values are right."
-            bar.layout.visibility = "hidden"
-        else:
-            countdown.value = f"Starts by itself with these values in <b>{{max(0, int(left))}} s</b> (click ▶ Start to begin now)."
-            bar.value = min(AUTO_START_SECONDS, int(time.time() - t0))
-        return state["clicked"] or (not state["touched"] and left <= 0)
-    if ui_events is None:
-        box("warn", "Interactive form not supported here", f"Starting in {{AUTO_START_SECONDS}} s with the shown values.")
-        time.sleep(AUTO_START_SECONDS)
-    else:
-        with ui_events() as poll:
-            while not _tick():
-                poll(20)
-                time.sleep(0.25)
-    for w in [mode, hours, model_repo, public, data_repo, state_repo, code_from, repo_url, branch, start,
-              *stage_boxes.values()]:
-        w.disabled = True
-    start.description, start.button_style = "Started", ""
-    countdown.value, bar.layout.visibility = "", "hidden"
-    return dict(
-        mode=mode.value, session_hours=hours.value,
-        stages=[k for k, b in stage_boxes.items() if b.value],
-        data_repo=data_repo.value.strip(), state_repo=state_repo.value.strip(), model_repo=model_repo.value.strip(),
-        model_public=public.value, code_from=code_from.value, repo_url=repo_url.value.strip(), branch=branch.value.strip() or "main",
-    )
-
-if IN_BATCH:
-    V["stages"] = [k for k in V["stages"] if k != "demo"]
-    box("info", "Background run: using the stored settings",
-        f"from {{saved_from or 'the defaults (no ▶ Start was clicked in an interactive session yet)'}}: "
-        f"mode <b>{{V['mode']}}</b>, stages {{', '.join(V['stages'])}}.")
-else:
-    V = run_settings_form()
-    stored = _save(V)
-    box("ok", "Settings saved", "Stored in your Hugging Face repo, so <b>Save & Run All</b> uses them too." if stored
-        else "For this session only (no HF_TOKEN).")
-
-if V["mode"] == "full" and not SECRETS.get("HF_TOKEN"):
-    stop("The full project needs HF_TOKEN on Kaggle",
+if SETTINGS["mode"] == "full" and (not HF_TOKEN_VALUE or HF_USER is None or role == "read"):
+    stop("The full project needs a working Hugging Face write token",
          "Kaggle deletes the disk after each session, so progress must be saved to Hugging Face. "
-         "Attach an <b>HF_TOKEN</b> secret (Add-ons ▸ Secrets) and Run all again, or choose <b>Smoke test</b>.")
-
-for k in REQUIRED:
-    if k not in V["stages"]:
-        V["stages"].append(k)
-if "report" in V["stages"] and not ({{"scaling", "ablations"}} & set(V["stages"])):
-    V["stages"].remove("report")
-
-SETTINGS = dict(
-    platform="kaggle", mode=V["mode"], storage="hub",
-    persist_dir="/tmp/tinycode", work_dir="/tmp/tinycode_work",
-    session_hours=float(V["session_hours"]), stages=V["stages"],
-    data_repo=V["data_repo"], state_repo=V["state_repo"], model_repo=V["model_repo"], model_public=bool(V["model_public"]),
-    cpu_threads=min(os.cpu_count() or 2, 4), interactive=not IN_BATCH, session_start=SESSION_START,
-)
-CODE = dict(code_from=V["code_from"], repo_url=V["repo_url"], branch=V["branch"])
+         "Stopped now so the session is not wasted. Fix one of these, then Save & Run All again:<br>"
+         "• Menu <b>Add-ons ▸ Secrets</b>: a secret labelled <b>HF_TOKEN</b> whose value is a <b>write</b> token, "
+         "with <b>Attached</b> ticked for <i>this</i> notebook (secrets are attached per notebook).<br>"
+         "• Or paste the token into <code>HF_TOKEN_STATIC</code> in the ⚙️ Settings cell (keep the notebook private).<br>"
+         "• Or set <code>RUN_MODE = \"smoke\"</code> to test without saving.")
 '''
 
 KAGGLE_FINAL = r'''
@@ -660,24 +609,30 @@ for name in ("results", "export"):
 best = P.main_ckpt
 if os.path.exists(best):
     shutil.copy(best, os.path.join(OUT, "best.pt"))
-box("info", "Files for download", f"<code>{OUT}</code> (results, ONNX model, best checkpoint): open the <b>Output</b> "
-    "tab of this notebook, or the file browser on the right. Everything is also in your Hugging Face repos.")
+box("info", "Files for download", f"<code>{OUT}</code> (results, ONNX model, best checkpoint): the <b>Output</b> "
+    "tab of this notebook version. Everything is also in your Hugging Face repos.")
+failed = [k for k, (kind, _) in P.status.items() if kind == "err"]
+print("TINYCODE SUMMARY:", json.dumps({k: v[1] for k, v in P.status.items()}))   # easy to find in the log
+if failed:
+    print("FAILED STAGES:", ", ".join(failed))
 '''
 
 
 def kaggle_cells():
     cells = [
         ("md", KAGGLE_INTRO),
-        ("md", "## 🔌 Connect\nChecks the GPU, internet and your secrets. If something is missing, a red box says exactly what to click."),
-        ("code", KAGGLE_CONNECT),
-        ("md", "## ⚙️ Settings\nA form appears below. Change what you need and click **▶ Start**. "
-               "In a background run (Save & Run All) the stored values are used and no form is shown."),
+        ("md", "## ⚙️ Settings\nEdit the values in this cell. Nothing is asked while the notebook runs."),
         ("code", KAGGLE_SETTINGS),
+        ("md", "## 🔌 Connect\nChecks the GPU, internet and the Hugging Face token. If something is missing, a red box "
+               "says exactly what to fix, and the run stops at once so no GPU time is wasted."),
+        ("code", KAGGLE_CONNECT),
         ("code", get_code_cell("kaggle")),
         ("md", "## Pipeline status\nWhat is already done (downloaded from your Hugging Face repos) and what this session will do."),
         ("code", PIPELINE_CELL.format(title="# 📋 Restore earlier progress and show the plan")),
     ]
     for key, md in STAGE_CELLS:
+        if key == "demo":  # interactive only
+            continue
         cells += [("md", md), ("code", stage_cell("kaggle", key))]
     cells += [("md", "## Summary"), ("code", KAGGLE_FINAL)]
     return cells

@@ -73,7 +73,7 @@ Any config field can be overridden with `--set section.key=value ...` (e.g. `--s
 - **Notebooks are generated**: edit cell sources in `scripts/build_notebooks.py`, then regenerate;
   don't hand-edit `notebooks/*.ipynb`. There are exactly two (`tinycode_colab.ipynb`, `tinycode_kaggle.ipynb`),
   each running the whole project with one "Run all". The cells only collect settings (Colab `#@param` forms /
-  Kaggle ipywidgets form), connect secrets/storage and fetch the code; the stage logic (order, dependencies,
+  Kaggle: plain variables, fully non-interactive so Save & Run All works unattended), connect secrets/storage and fetch the code; the stage logic (order, dependencies,
   "already done" detection, session time budget, Hub/Drive persistence, smoke mode) lives in `src/pipeline.py`
   (no torch import; tested by `tests/test_pipeline.py`). New stages go in `pipeline.STAGES` + a `_stage_<key>`
   method + an entry in `STAGE_CELLS` in the builder.

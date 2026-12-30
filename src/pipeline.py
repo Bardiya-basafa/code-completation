@@ -97,6 +97,7 @@ class Settings:
     model_public: bool = False
     cpu_threads: int = 2
     interactive: bool = True
+    stop_on_error: bool = True  # False (unattended runs): record the failure, keep running independent stages
     session_start: float = field(default_factory=time.time)
 
 
@@ -295,6 +296,8 @@ class Pipeline:
 
     def blocked(self, key: str) -> Optional[str]:
         """Why a stage cannot run yet, or None."""
+        if key != "tests" and self.status.get("tests", ("",))[0] == "err":
+            return "the unit tests failed, so the checkout is broken"
         if key in TRAIN_STAGES and self.paused:
             return "this session's time budget is used up"
         if key in ("train_main", "scaling", "ablations") and not self.is_done("data"):
@@ -349,12 +352,15 @@ class Pipeline:
         t0 = time.time()
         try:
             getattr(self, f"_stage_{key}")()
-        except StageError as e:
+        except Exception as e:  # noqa: BLE001  (StageError, or e.g. a failed Hub upload)
             self.status[key] = ("err", "failed")
-            box("err", f"{title}: failed", "<pre style='white-space:pre-wrap'>" + html.escape(str(e)) + "</pre>"
-                "Fix the problem (or turn this stage off in the settings form), then press <b>Run all</b> again. "
+            msg = str(e) if isinstance(e, StageError) else f"{type(e).__name__}: {e}"
+            box("err", f"{title}: failed", "<pre style='white-space:pre-wrap'>" + html.escape(msg) + "</pre>"
+                "Fix the problem (or turn this stage off in the settings), then run the notebook again. "
                 "Finished stages are not repeated.")
-            raise
+            if self.s.stop_on_error:
+                raise
+            return
         mins = (time.time() - t0) / 60
         if key in TRAIN_STAGES and not self.is_done(key):
             self.paused = True

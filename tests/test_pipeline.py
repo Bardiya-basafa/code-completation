@@ -87,3 +87,44 @@ def test_finished_stage_is_skipped(tmp_path, monkeypatch):
     p.s.stages = [k for k in p.s.stages if k != "bench"]
     p.run("bench")
     assert p.status["bench"][0] == "off"
+
+
+def _fail(*a):
+    raise pl.StageError("boom")
+
+
+def test_unattended_failure_is_recorded_not_raised(tmp_path, monkeypatch):
+    p = make(tmp_path, monkeypatch, stop_on_error=False)
+    for f in pl.DATA_NEEDED:
+        touch(os.path.join(p.data, f))
+    touch(os.path.join(p.runs, "main_34m", "final_metrics.json"))
+    touch(os.path.join(p.runs, "main_34m", "best.pt"))
+    monkeypatch.setattr(p, "py", _fail)
+    p.run("eval")  # must not raise
+    assert p.status["eval"] == ("err", "failed")
+    monkeypatch.setattr(p, "py", lambda *a: (_ for _ in ()).throw(KeyError("not a StageError")))
+    p.run("export")
+    assert p.status["export"] == ("err", "failed")
+
+
+def test_interactive_failure_raises(tmp_path, monkeypatch):
+    p = make(tmp_path, monkeypatch)
+    monkeypatch.setattr(p, "py", _fail)
+    try:
+        p.run("tests")
+    except pl.StageError:
+        pass
+    else:
+        raise AssertionError("stop_on_error=True must re-raise")
+
+
+def test_failed_unit_tests_block_everything(tmp_path, monkeypatch):
+    p = make(tmp_path, monkeypatch, stop_on_error=False)
+    for f in pl.DATA_NEEDED:
+        touch(os.path.join(p.data, f))
+    monkeypatch.setattr(p, "py", _fail)
+    p.run("tests")
+    assert p.status["tests"][0] == "err"
+    assert "unit tests failed" in p.blocked("train_main")
+    p.run("train_main")
+    assert p.status["train_main"][0] == "warn"

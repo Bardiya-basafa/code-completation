@@ -83,10 +83,10 @@ scaling sweep → ablations → report → Gradio demo.
 | | Colab | Kaggle |
 |---|---|---|
 | Notebook | [`notebooks/tinycode_colab.ipynb`](https://colab.research.google.com/github/Bardiya-basafa/code-completation/blob/main/notebooks/tinycode_colab.ipynb) | `notebooks/tinycode_kaggle.ipynb` (File ▸ Import notebook) |
-| Settings | Colab form fields at the top | ipywidgets form with a **▶ Start** button |
+| Settings | Colab form fields at the top | plain variables in the first code cell (no interaction) |
 | Progress saved to | Google Drive (or the HF Hub) | private HF Hub repos (required: Kaggle wipes the disk) |
-| Secrets | 🔑 Secrets sidebar: `HF_TOKEN`, `GITHUB_TOKEN` | Add-ons ▸ Secrets: same names |
-| Unattended runs | keep the tab open | **Save & Run All**, reusing the settings stored by ▶ Start |
+| Secrets | 🔑 Secrets sidebar: `HF_TOKEN`, `GITHUB_TOKEN` | Add-ons ▸ Secrets: same names, **Attached** to the notebook (fallback: `HF_TOKEN_STATIC` in the settings cell) |
+| Unattended runs | keep the tab open | **Save Version ▸ Save & Run All (Commit)**: runs in the background, laptop can be closed |
 
 The project needs more than one GPU session. Every stage knows when it is already done, and training
 stops with a checkpoint before the session budget runs out, so the workflow is: **Run all, and when
